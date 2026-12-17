@@ -5,6 +5,13 @@
 ESP2ZigBee uses `ghcr.io/tostmann/zigbee2mqtt-esp32` for the busware /
 tostmann `esp-coordinator` firmware on an ESP32-C6. Adapter is fixed to `zboss`.
 
+## First installation
+
+1. Install ESP2ZigBee from **Maz HA Apps**. Make sure no other app owns the coordinator. For an existing network, read [Migrate an existing network](#migrate-an-existing-network) first.
+2. Start the Mosquitto broker app or supply an external MQTT broker. Configure the [MQTT integration](https://www.home-assistant.io/integrations/mqtt/) in Home Assistant to use the same broker.
+3. In **Configuration**, set the serial port and save. Start ESP2ZigBee, open its web interface and check the coordinator. Read the [firmware caveat](#firmware-caveat) before enabling pairing.
+4. Once connected, enable **Start on boot** and **Watchdog**.
+
 ## Options
 
 | Option | |
@@ -63,6 +70,8 @@ separately. Startup stops if neither broker is configured. A configured broker
 that is temporarily unreachable is retried.
 
 ## Migrate an existing network
+
+Home Assistant assigns [different app IDs to different repositories](https://contributors.home-assistant.io/apps/how-apps-work/). Adding Maz HA Apps leaves the original installation in place. Keep your existing source unless you are ready for a manual cutover. Backups for the original app belong to its original ID.
 
 1. Back up Home Assistant. Record the current MQTT topic, serial settings and app version. Disable Watchdog and automatic startup on the **old** instance, stop it cleanly and wait for the coordinator snapshot to finish.
 2. Save an off-host copy of the complete ESP2ZigBee data directory, including `configuration.yaml`, `coordinator_backup.json`, `database.db` and `state.json`. These files contain private network material.

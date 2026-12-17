@@ -4,7 +4,7 @@ slug: zigbee2mqtt_esp32
 description: >-
   By maz. Run a Zigbee network with an ESP32-C6 coordinator over USB or TCP.
   Supports ZBOSS NVRAM backup and restore.
-url: https://github.com/fuckmaz/ESP2ZigBee-Apps/tree/main/zigbee2mqtt-esp32
+url: https://github.com/fuckmaz/Maz-HA-Apps/tree/main/zigbee2mqtt-esp32
 arch:
   - aarch64
   - amd64

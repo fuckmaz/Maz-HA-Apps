@@ -13,6 +13,10 @@ One operation at a time: a second one is refused, not queued.
 
 The app's boot mode is manual - start it when you need it, stop it after.
 
+## First installation
+
+Install **ESP32 Coordinator Flasher** from **Maz HA Apps**. Select the coordinator's direct USB port in **Configuration** before starting. A TCP bridge cannot supply a local USB port. If you have two installations of ESP2ZigBee, set `stack_app` to the full ID of the installation that owns the coordinator, even if the other one is stopped.
+
 ## Options
 
 | Option | |

@@ -4,7 +4,7 @@ slug: esp_coordinator_flasher
 description: >-
   By maz. Identify, back up and flash the ESP32-C6 Zigbee coordinator. Stops the
   ESP2ZigBee app around every serial operation and starts it again after.
-url: https://github.com/fuckmaz/ESP2ZigBee-Apps/tree/main/esp-coordinator-flasher
+url: https://github.com/fuckmaz/Maz-HA-Apps/tree/main/esp-coordinator-flasher
 arch:
   - aarch64
   - amd64
