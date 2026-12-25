@@ -50,15 +50,43 @@ mkdir -p "$DATA_PATH"
 export ZIGBEE2MQTT_DATA="$DATA_PATH"
 log "data directory: $DATA_PATH"
 
-SERIAL_PORT=$(opt serial_port)
-[ -n "$SERIAL_PORT" ] || { log "serial_port is not set - set it in the app's Configuration tab"; exit 1; }
-case "$SERIAL_PORT" in
-    tcp://*)
-        # A network bridge (socat) forks one serial connection per client.
-        # Never let a second ESP2ZigBee talk to the same bridge.
-        log "coordinator is behind a network serial bridge - no other application may use it" ;;
+# Coordinator: exactly one link is used. There is no automatic switch between
+# them: one that guessed wrong would put a second client on a live network.
+CONNECTION=$(opt connection)
+case "${CONNECTION:-serial}" in
+    serial)
+        SERIAL_PORT=$(opt serial_port)
+        [ -n "$SERIAL_PORT" ] || { log "serial_port is not set - set it in the app's Configuration tab"; exit 1; }
+        case "$SERIAL_PORT" in
+            tcp://*)
+                # A network bridge (socat) forks one serial connection per client.
+                # Never let a second ESP2ZigBee talk to the same bridge.
+                LINK="serial bridge"
+                log "coordinator is behind a network serial bridge - no other application may use it" ;;
+            *)
+                LINK="serial port"
+                [ -e "$SERIAL_PORT" ] || { log "serial port $SERIAL_PORT does not exist - is the coordinator plugged in?"; exit 1; } ;;
+        esac ;;
+    wifi)
+        LINK="Wi-Fi coordinator"
+        # Allow a bare IP or hostname, with 6638 as the firmware's fixed port.
+        SERIAL_PORT=$(node -e '
+            const raw = process.argv[1].trim();
+            try {
+                const url = new URL(raw.includes("://") ? raw : "tcp://" + raw);
+                if (url.protocol !== "tcp:" || !/^[a-zA-Z0-9.-]+$/.test(url.hostname) ||
+                    url.username || url.password || url.search || url.hash ||
+                    (url.pathname && url.pathname !== "/") || url.port === "0") process.exit(1);
+                console.log("tcp://" + url.hostname + ":" + (url.port || 6638));
+            } catch { process.exit(1); }
+        ' "$(opt wifi_address)") || {
+            log "Invalid wifi_address. Use the coordinator's IP or hostname, with an optional :port."
+            exit 1
+        }
+        log "coordinator is on Wi-Fi - no other application may use it. serial_port is kept but not used" ;;
     *)
-        [ -e "$SERIAL_PORT" ] || { log "serial port $SERIAL_PORT does not exist - is the coordinator plugged in?"; exit 1; } ;;
+        log "Invalid connection. Use serial or wifi."
+        exit 1 ;;
 esac
 export ZIGBEE2MQTT_CONFIG_SERIAL_PORT="$SERIAL_PORT"
 export ZIGBEE2MQTT_CONFIG_SERIAL_ADAPTER=zboss
@@ -129,9 +157,9 @@ case "$ZIGBEE2MQTT_CONFIG_MQTT_SERVER" in
 esac
 case "$SERIAL_PORT" in
     tcp://*)
-        wait_for "serial bridge" "$SERIAL_PORT"
-        # The check itself opened the coordinator through the bridge; let the
-        # bridge close it again before ESP2ZigBee connects.
+        wait_for "$LINK" "$SERIAL_PORT"
+        # The check itself opened the coordinator's link; let the other side
+        # close it again before ESP2ZigBee connects.
         sleep 1 ;;
 esac
 trap - TERM INT

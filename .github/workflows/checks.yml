@@ -12,4 +12,7 @@ jobs:
           docker build -t esp2zigbee-test zigbee2mqtt-esp32
           docker build -t flasher-test esp-coordinator-flasher
           docker run --rm --network none -v "$PWD:/src:ro" --entrypoint sh esp2zigbee-test /src/tests/mqtt.sh
+          docker run --rm --network none -v "$PWD:/src:ro" --entrypoint sh esp2zigbee-test /src/tests/transport.sh
+          docker run --rm --network none -v "$PWD:/src:ro" --entrypoint sh esp2zigbee-test /src/tests/startup.sh
           docker run --rm --network none -v "$PWD:/src:ro" flasher-test python /src/tests/flasher.py
+          docker run --rm --network none -v "$PWD:/src:ro" flasher-test python /src/tests/flasher_wifi.py

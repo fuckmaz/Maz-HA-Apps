@@ -17,7 +17,9 @@ tostmann `esp-coordinator` firmware on an ESP32-C6. Adapter is fixed to `zboss`.
 | Option | |
 |---|---|
 | `data_path` | ESP2ZigBee data directory. Default `/config/zigbee2mqtt-esp32` (HA's config folder, so it is in HA backups). |
-| `serial_port` | The coordinator: a local device (`/dev/serial/by-id/usb-Espressif_…`) or a network serial bridge (`tcp://192.0.2.10:20108`). Required. |
+| `connection` | `serial` (default) uses `serial_port`. `wifi` uses `wifi_address`. Only one is ever opened. |
+| `serial_port` | For `serial`: a local device (`/dev/serial/by-id/usb-Espressif_…`) or a network serial bridge (`tcp://192.0.2.10:20108`). |
+| `wifi_address` | For `wifi`: the coordinator's IP address or hostname. Port 6638 is used unless you add another. |
 | `mqtt_server` | Leave empty to use the Mosquitto broker app with Supervisor-issued credentials. Set (e.g. `mqtt://192.0.2.20:1883`) for an external broker. |
 | `mqtt_user`, `mqtt_password` | Only with `mqtt_server`. |
 | `mqtt_base_topic` | Overrides `mqtt.base_topic` from `configuration.yaml`. |
@@ -61,6 +63,44 @@ drops; the watchdog restarts the app, which then waits for the bridge and the
 broker however long they take. While it waits, the app shows as running and its
 log says what it is waiting for.
 
+## Wi-Fi coordinator (experimental)
+
+An ESP32-C6 with Wi-Fi firmware joins your Wi-Fi and serves Zigbee on TCP port
+6638. Wi-Fi and Zigbee share one radio, and Espressif rates this combination as
+unstable. Try it on a spare coordinator first.
+
+1. In **ESP32 Coordinator Flasher**, connect the coordinator over USB and use
+   **Wi-Fi coordinator** to join your network. Wait for **Connected**.
+2. Give the coordinator a fixed address in your router.
+3. Here, set `connection` to `wifi` and `wifi_address` to that address, then
+   restart ESP2ZigBee. While the coordinator is offline, the app waits and its
+   log says so.
+
+Already using `serial_port: tcp://<coordinator>:6638`? That keeps working, and you
+do not need to change it.
+
+**Going back to USB.** With the USB + Wi-Fi firmware, choose **Switch to USB** in
+the flasher, set `connection` to `serial` and `serial_port` to the USB device,
+then restart. Upstream's `wifi-coex` firmware does not run Zigbee over USB, so it
+must be replaced first. ESP2ZigBee never switches by itself, because a wrong guess
+would put two clients on one coordinator.
+
+**Backups.** Reading the full snapshot over Wi-Fi can fail. The app then saves a
+smaller backup that cannot move the network to a replacement chip. With
+upstream's build the full snapshot also contains your Wi-Fi name and password,
+so keep `coordinator_backup.json` private.
+
+Port 6638 has no password. Keep the coordinator on a trusted network, and let
+only this app connect to it. See the
+[interface notes](https://github.com/fuckmaz/Maz-HA-Apps/blob/main/docs/wifi-coordinator-interface.md)
+for details.
+
+## Update
+
+Use **Update** on the app's page and do not uninstall it: the app ID, options and
+Zigbee data then stay. See
+[Update without losing your network](https://github.com/fuckmaz/Maz-HA-Apps/blob/main/docs/updating.md).
+
 ## Required MQTT connection
 
 Install and start the HA Mosquitto broker app and leave all three broker fields
@@ -86,5 +126,6 @@ Home Assistant assigns [different app IDs to different repositories](https://con
 | App runs but Web UI is unavailable | The startup script waits for MQTT and TCP before opening the frontend. Check the log for the missing endpoint. |
 | No MQTT service | Start Mosquitto and clear all external fields, or set a valid broker address. Use separate credential fields. |
 | MQTT authentication error | Verify the username and password on the broker. A reachable port alone does not confirm authentication. |
+| "Waiting for the Wi-Fi coordinator" in the log | Check power, signal and the address in your router. If the coordinator allows only one address, it must be this machine. Then stop ESP2ZigBee and use **Check connection** in ESP32 Coordinator Flasher. |
 | Serial device missing or busy | Check USB passthrough, stable device path, active ZHA instances and other serial clients. |
 | Devices missing in Home Assistant | Verify that MQTT uses the same broker, discovery is enabled and each Zigbee network has its own base topic. |

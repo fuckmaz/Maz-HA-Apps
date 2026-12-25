@@ -1,3 +1,7 @@
+## 2.14.4-6
+
+- Add a Connection setting for coordinators that run the experimental Wi-Fi firmware. Existing installs stay on their USB or TCP port, including `tcp://<coordinator>:6638`, and need no change. That port stays saved when you switch to Wi-Fi.
+
 ## 2.14.4-5
 
 - Use ESP2ZigBee in Home Assistant, the sidebar, onboarding and the web interface. Existing settings and data paths stay the same.

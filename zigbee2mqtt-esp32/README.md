@@ -2,7 +2,7 @@
 
 **By [maz](https://github.com/fuckmaz)**
 
-Connect an ESP32-C6 running busware / tostmann esp-coordinator firmware to Home Assistant over USB or a TCP serial bridge. This build includes ZBOSS coordinator snapshot support and a frontend accessible through Home Assistant.
+Connect an ESP32-C6 running busware / tostmann esp-coordinator firmware to Home Assistant over USB, a TCP serial bridge or Wi-Fi. This build includes ZBOSS coordinator snapshot support and a frontend accessible through Home Assistant.
 
 Before starting, choose the coordinator path and a broker. Use the HA Mosquitto app for automatic credentials, or enter an external MQTT address. Enable Watchdog for recovery after a bridge outage.
 

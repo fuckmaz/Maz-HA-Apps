@@ -1,7 +1,9 @@
 configuration:
   serial_port:
     name: Coordinator USB device
-    description: Select the same local device used by ESP2ZigBee. TCP bridges are unsupported.
+    description: >-
+      Select the coordinator's local USB device. TCP bridges are unsupported.
+      Leave it empty if the coordinator is on Wi-Fi and has no cable here.
   stack_app:
     name: ESP2ZigBee app ID
     description: Use auto for a single installation. Otherwise enter the full app slug.
