@@ -1,3 +1,7 @@
+## 0.2.2
+
+- Use the existing Home Assistant App Store icon in the flasher page header.
+
 ## 0.2.1
 
 - Cleaner page: coordinator status at the top, then Wi-Fi setup next to firmware, progress and backups. One column on a phone.

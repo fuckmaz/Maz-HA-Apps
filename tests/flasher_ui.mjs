@@ -78,6 +78,13 @@ const click = async (i, answer = true) => {
 };
 
 const tests = {
+  async "header uses the exact Home Assistant store icon"() {
+    const expected = readFileSync(new URL("../esp-coordinator-flasher/icon.png", import.meta.url)).toString("base64");
+    const logo = await run(`(() => { const i = document.querySelector("header img"); return i && { src: i.getAttribute("src"), width: i.naturalWidth, height: i.naturalHeight }; })()`);
+    assert.ok(logo, "Header icon missing");
+    assert.equal(logo.src === "data:image/png;base64," + expected, true, "Icon differs from the store asset");
+    assert.deepEqual([logo.width, logo.height], [128, 128]);
+  },
   async "nothing is offered before the coordinator was checked"() {
     await show(status());
     assert.deepEqual([await shown("wifiMode"), await shown("allowForm"), await enabled("wifiFields")], [false, false, false]);
@@ -100,7 +107,7 @@ const tests = {
     assert.equal(await run(`$("wifiSaved").rows.length`), 5);
     assert.equal(await run(`$("wifiSaved").rows[0].cells[0].textContent`), NAME32);
     assert.equal(await run(`$("wifiSaved").rows[2].cells[0].textContent`), HOSTILE);
-    assert.equal(await run(`document.querySelectorAll("img").length`), 0);
+    assert.equal(await run(`document.querySelectorAll("img:not(header img)").length`), 0);
     assert.match(await text("wifiStore"), /^5 of 5 used/);
     assert.match(await text("wifiInfo"), /^Mock A · 192\.0\.2\.30 · signal -61 dBm · Zigbee port answers$/);
   },
