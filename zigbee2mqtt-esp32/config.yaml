@@ -1,9 +1,9 @@
 name: ESP2ZigBee
-version: "2.14.4-5"
+version: "2.14.4-6"
 slug: zigbee2mqtt_esp32
 description: >-
-  By maz. Run a Zigbee network with an ESP32-C6 coordinator over USB or TCP.
-  Supports ZBOSS NVRAM backup and restore.
+  By maz. Run a Zigbee network with an ESP32-C6 coordinator over USB, a TCP
+  bridge or Wi-Fi. Supports ZBOSS NVRAM backup and restore.
 url: https://github.com/fuckmaz/Maz-HA-Apps/tree/main/zigbee2mqtt-esp32
 arch:
   - aarch64
@@ -37,11 +37,20 @@ ports_description:
   8099/tcp: Frontend (only needed outside ingress)
 options:
   data_path: /config/zigbee2mqtt-esp32
+  # Existing installs have no connection option saved and stay on serial.
+  connection: serial
+  serial_port: ""
+  wifi_address: ""
 schema:
   data_path: str
-  # A local device (/dev/serial/by-id/...) or a network serial bridge
-  # (tcp://host:port), e.g. socat on the machine the coordinator is plugged into.
-  serial_port: str
+  connection: list(serial|wifi)
+  # connection: serial. A local device (/dev/serial/by-id/...) or a network
+  # serial bridge (tcp://host:port), e.g. socat on the machine the coordinator
+  # is plugged into.
+  serial_port: str?
+  # connection: wifi. IP or hostname of a coordinator running the Wi-Fi
+  # firmware, which serves the NCP itself on TCP 6638.
+  wifi_address: str?
   mqtt_server: str?
   mqtt_user: str?
   mqtt_password: password?

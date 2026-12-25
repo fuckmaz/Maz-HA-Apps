@@ -1,9 +1,10 @@
 name: ESP32 Coordinator Flasher
-version: "0.1.2"
+version: "0.2.0"
 slug: esp_coordinator_flasher
 description: >-
-  By maz. Identify, back up and flash the ESP32-C6 Zigbee coordinator. Stops the
-  ESP2ZigBee app around every serial operation and starts it again after.
+  By maz. Identify, back up and flash the ESP32-C6 Zigbee coordinator, and set
+  up Wi-Fi on it. Stops the ESP2ZigBee app around every serial operation and
+  starts it again after.
 url: https://github.com/fuckmaz/Maz-HA-Apps/tree/main/esp-coordinator-flasher
 arch:
   - aarch64
@@ -28,6 +29,7 @@ options:
   stack_app: auto
   backup_dir: /share/esp-coordinator
 schema:
-  serial_port: device(subsystem=tty)
+  # Optional: finding a Wi-Fi coordinator on the network needs no USB.
+  serial_port: device(subsystem=tty)?
   stack_app: str
   backup_dir: str

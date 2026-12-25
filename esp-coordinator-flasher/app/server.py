@@ -27,6 +27,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import wifi
+
 HERE = Path(__file__).resolve().parent
 OPTIONS = Path(os.environ.get("FLASHER_OPTIONS", "/data/options.json"))
 UPLOAD_DIR = Path(os.environ.get("FLASHER_UPLOAD_DIR", "/data/upload"))
@@ -129,8 +131,20 @@ def stack_slug() -> str:
     raise OpError(f"several ESP2ZigBee apps installed ({', '.join(hits)}) - set stack_app")
 
 
+def stack_info(slug: str) -> dict:
+    """The reply also carries the app's MQTT password. Pick fields, never pass it on."""
+    data = supervisor("GET", f"/addons/{slug}/info")
+    opts = data.get("options") or {}
+    connection = opts.get("connection") or "serial"
+    serial, address = opts.get("serial_port") or "", opts.get("wifi_address") or ""
+    # Where ESP2ZigBee connects to over the network, whichever option says so.
+    url = address if connection == "wifi" else serial if serial.startswith("tcp://") else ""
+    return {"state": data.get("state", "unknown"), "connection": connection, "serial_port": serial,
+            "wifi_address": address, "host": re.sub(r"^tcp://|:\d+/?$", "", url.strip())}
+
+
 def stack_state(slug: str) -> str:
-    return supervisor("GET", f"/addons/{slug}/info").get("state", "unknown")
+    return stack_info(slug)["state"]
 
 
 # --------------------------------------------------------------------------
@@ -190,6 +204,21 @@ class State:
         self.chip: dict = {}
         self.upload: dict | None = None
         self.last_backup: str | None = None
+        self.wifi: dict = {
+            "setup": "unknown",      # unknown | ready | unsupported
+            "device": None,
+            "max_networks": None,
+            "found": [],
+            "saved": None,           # None: the firmware cannot list them
+            "link": None,            # {"running", "next"}: usb | wifi. None: cannot be switched
+            "allowed_host": None,    # "": the whole subnet. None: cannot be limited
+            "join": "idle",          # idle | joining | saved | connected | fallback | unreachable
+                                     # | unconfirmed | failed
+            "address": None,
+            "info": None,
+            "last_error": None,
+            "stack_left_stopped": False,
+        }
         self._stack_cache: tuple[float, dict] = (0.0, {})
 
     # The lock: non-blocking, held for the whole stop -> work -> start bracket.
@@ -229,13 +258,17 @@ class State:
         with self.mu:
             self.progress = p
 
+    def set_wifi(self, **fields) -> None:
+        with self.mu:
+            self.wifi.update(fields)
+
     def stack(self) -> dict:
         at, cached = self._stack_cache
         if time.monotonic() - at < 3:
             return cached
         try:
             slug = stack_slug()
-            info = {"slug": slug, "state": stack_state(slug)}
+            info = {"slug": slug, **stack_info(slug)}
         except OpError as e:
             info = {"error": str(e)}
         self._stack_cache = (time.monotonic(), info)
@@ -256,6 +289,7 @@ class State:
                 "chip": self.chip,
                 "upload": self.upload,
                 "last_backup": self.last_backup,
+                "wifi": dict(self.wifi),
             }
         snap["serial_port"] = port
         snap["serial_error"] = port_error
@@ -299,10 +333,10 @@ def run_esptool(args: list[str], timeout: float, on_line=None) -> int:
         killer.cancel()
 
 
-def with_stack_stopped(body):
+def with_stack_stopped(body, may_start=lambda port: True):
     """Stop ESP2ZigBee, run body(port), then start ESP2ZigBee again - even if body raised,
     so a failed flash never leaves the coordinator offline. ESP2ZigBee is only
-    restarted if it was running when we began."""
+    restarted if it was running when we began, and if may_start(port) agrees."""
     port = serial_port()
     slug = stack_slug()
     was = stack_state(slug)
@@ -323,7 +357,9 @@ def with_stack_stopped(body):
     try:
         return body(port)
     finally:
-        if was == "started":
+        if not may_start(port):
+            STATE.line("ESP2ZigBee is left stopped: the coordinator no longer runs Zigbee over this USB port")
+        elif was == "started":
             STATE.set_phase("Starting ESP2ZigBee…")
             try:
                 supervisor("POST", f"/addons/{slug}/start", timeout=330)
@@ -382,7 +418,7 @@ def start_op(name: str, work) -> None:
         try:
             message = work()
             STATE.release(True, message or "Done")
-        except OpError as e:
+        except (OpError, wifi.WifiError) as e:
             STATE.line(f"ERROR: {e}")
             STATE.release(False, str(e))
         except Exception as e:  # noqa: BLE001 - surface anything, never wedge the lock
@@ -423,6 +459,322 @@ def op_flash(target: str, backup_first: bool, confirm_full: bool) -> None:
         return f"Flashed {image.name} at {offset}"
 
     start_op("Flashing", work)
+
+
+# --------------------------------------------------------------------------
+# Wi-Fi (wifi.py says what the firmware's answers do and do not mean)
+
+
+def start_wifi_op(name: str, work) -> None:
+    def run():
+        STATE.set_wifi(join="idle", info=None, last_error=None, stack_left_stopped=False)
+        try:
+            try:
+                return work()
+            except (OpError, wifi.WifiError):
+                raise
+            except Exception as e:  # noqa: BLE001 - its text may quote the input
+                raise OpError(f"Unexpected error ({type(e).__name__})") from None
+        except (OpError, wifi.WifiError) as e:
+            with STATE.mu:
+                STATE.wifi["last_error"] = str(e)
+                STATE.wifi["join"] = {"joining": "failed", "saved": "unconfirmed"}.get(
+                    STATE.wifi["join"], STATE.wifi["join"])
+                if isinstance(e, wifi.Unsupported):
+                    STATE.wifi["setup"] = "unsupported"
+            raise
+
+    start_op(name, run)
+
+
+def with_wifi_setup(work):
+    """work(client, device) with ESP2ZigBee stopped and Wi-Fi setup open on USB.
+    If it returns a function, that runs next with USB closed."""
+    stack = stack_info(stack_slug())
+
+    def body(port):
+        STATE.set_wifi(setup="unknown", device=None, max_networks=None, saved=None, link=None, allowed_host=None)
+        STATE.set_phase("Looking for Wi-Fi setup…")
+        link = wifi.open_link(port)
+        try:
+            client = wifi.Improv(link)
+            device = client.connect()
+            STATE.set_wifi(setup="ready", device=device, max_networks=client.max_networks)
+            show_settings(client)
+            result = work(client, device)
+        finally:
+            link.close()
+        return result(port) if callable(result) else result
+
+    def may_start(port):
+        """Not if ESP2ZigBee would open this USB port and Zigbee is no longer on it."""
+        link = STATE.wifi["link"]
+        lost = bool(link and link["running"] == "wifi" and stack["connection"] == "serial" and not stack["host"]
+                    and os.path.realpath(stack["serial_port"]) == os.path.realpath(port))
+        STATE.set_wifi(stack_left_stopped=lost and stack["state"] == "started")
+        return not lost
+
+    return with_stack_stopped(body, may_start)
+
+
+def show_settings(client) -> None:
+    if client.max_networks > 1:
+        mode = client.link_mode()
+        STATE.set_wifi(saved=client.saved_networks(), allowed_host=client.allowed_host(),
+                       link=mode and {"running": mode[0], "next": mode[1]})
+
+
+def show_joined(status: dict) -> str:
+    """Take over what the coordinator said about its Wi-Fi. Returns its address."""
+    host = wifi.address(status["ip"])
+    STATE.set_wifi(address=host, info={
+        "firmware": None, "rssi": status["rssi"] and f"{status['rssi']} dBm", "joined": None,
+        "channel": None, "network_lost": False, "network": status["ssid"]})
+    return host
+
+
+def op_wifi_check() -> None:
+    def work(client, device):
+        STATE.set_phase("Looking for networks…")
+        STATE.set_wifi(found=client.scan())
+        link = STATE.wifi["link"]
+        if link and link["running"] == "wifi":
+            status = client.join_status()
+            if status["state"] == "connected":
+                show_joined(status)
+                STATE.set_wifi(join="connected")
+            elif status["state"] == "failed":
+                STATE.set_wifi(join="failed")
+                raise OpError(join_error(status) + " It keeps trying.")
+        return "Wi-Fi setup is ready"
+
+    start_wifi_op("Wi-Fi check", lambda: with_wifi_setup(work))
+
+
+def op_wifi_join(ssid, password, address, confirm: bool) -> None:
+    name, key = wifi.credentials(ssid, password)
+    host = wifi.address(address)
+    if not confirm:
+        raise OpError("confirm the change on the coordinator first")
+
+    def on_state(state):
+        STATE.set_wifi(join=state)
+        STATE.set_phase({"joining": "Joining the network…", "saved": "Saved. The coordinator is connecting…"}[state])
+
+    def work(client, device):
+        if client.max_networks > 1:
+            saved = [n["ssid"] for n in client.saved_networks()]
+            if ssid not in saved and len(saved) >= client.max_networks:
+                raise OpError(f"The coordinator already stores {len(saved)} networks. Remove one first.")
+        STATE.set_wifi(join="joining", address=None)
+        STATE.set_phase("Sending Wi-Fi details…")
+        reported = client.join(name, key, on_state)
+        if client.max_networks > 1:
+            return lambda port: follow_join(port, ssid)
+        return lambda port: confirm_join(device, [reported, host])
+
+    start_wifi_op("Wi-Fi setup", lambda: with_wifi_setup(work))
+
+
+def find_coordinator(host: str, stack_stopped: bool) -> dict | None:
+    """What the coordinator's page says, or all None if only its Zigbee port answers."""
+    info = wifi.read_info(host)
+    if not info and stack_stopped and wifi.greets(host):
+        info = {"firmware": None, "rssi": None, "joined": None, "channel": None, "network_lost": False}
+    return info
+
+
+def confirm_join(device: dict, hosts: list) -> str:
+    """For firmware that does not say how the join went: look for it on the network."""
+    time.sleep(wifi.REBOOT_GRACE)
+    STATE.set_phase("Waiting for the coordinator on the network…", 0.0)
+    begin = time.monotonic()
+    hosts = list(dict.fromkeys(h for h in [*hosts, wifi.DEFAULT_HOST] if h))
+    while (spent := time.monotonic() - begin) < wifi.VERIFY_TIMEOUT:
+        STATE.set_progress(spent / wifi.VERIFY_TIMEOUT)
+        for host in hosts:
+            info = find_coordinator(host, stack_stopped=True)
+            if info and info["firmware"] in (device["version"], None):
+                STATE.set_wifi(join="connected", address=host, info=info)
+                return f"Connected. The coordinator answers at {host}"
+        time.sleep(wifi.RETRY_DELAY)
+    raise OpError("The details were saved, but the coordinator was not seen on the network. The password may be "
+                  "wrong, or its address may be different. Check your router, then use Check connection or "
+                  "enter the details again.")
+
+
+def join_error(status: dict) -> str:
+    return wifi.REASONS.get(status["reason"], "The coordinator could not join the network.")
+
+
+def poll_setup(client, timeout: float, ask):
+    """ask(client) until it returns something. The coordinator may restart meanwhile."""
+    begin = time.monotonic()
+    while (spent := time.monotonic() - begin) < timeout:
+        STATE.set_progress(spent / timeout)
+        try:
+            if got := ask(client):
+                return got
+            time.sleep(wifi.RETRY_DELAY)
+        except wifi.WifiError:
+            client.link.reopen()
+            client.buf = b""
+    return None
+
+
+def follow_join(port: str, wanted: str | None) -> str:
+    """For firmware that says over USB how the join went."""
+    time.sleep(wifi.REBOOT_GRACE)
+    STATE.set_phase("Waiting for the coordinator to connect…", 0.0)
+    link = wifi.open_link(port)
+    try:
+        client = wifi.Improv(link)
+        client.max_networks = 2     # known: this is only called for such firmware
+
+        def result(client):
+            status = client.join_status()
+            if status["state"] in ("connected", "failed"):
+                return status
+            if status["state"] == "idle" and (client.link_mode() or ("",))[0] == "usb":
+                return {"state": "ended"}
+            return None
+
+        status = poll_setup(client, wifi.FOLLOW_TIMEOUT, result)
+        if not status:
+            raise OpError("The coordinator is still trying to connect. Check it again in a minute.")
+        if status["state"] != "connected":
+            STATE.set_wifi(join="failed")
+            # A failed trial ends with a restart. ESP2ZigBee must not open USB before that.
+            try:
+                if (client.link_mode() or ("", ""))[1] == "usb":
+                    STATE.set_phase("Not connected. The coordinator is going back to USB…")
+                    poll_setup(client, wifi.FOLLOW_TIMEOUT, lambda c: (c.link_mode() or ("",))[0] == "usb")
+                show_settings(client)
+            except wifi.WifiError as e:
+                STATE.line(f"WARNING: {e}")     # why the join failed matters more
+            raise OpError("The coordinator could not connect and is back on USB. Check it, then try again."
+                          if status["state"] == "ended" else join_error(status))
+        show_settings(client)
+    finally:
+        link.close()
+
+    host = show_joined(status)
+    begin = time.monotonic()
+    while not (seen := find_coordinator(host, stack_stopped=True)):
+        if time.monotonic() - begin > wifi.REACH_TIMEOUT:
+            STATE.set_wifi(join="unreachable")
+            raise OpError(f"The coordinator joined the network at {host}, but does not accept connections from Home "
+                          "Assistant. Both must be in the same subnet, and an allowed host must be this machine.")
+        time.sleep(wifi.RETRY_DELAY)
+    STATE.set_wifi(info={**seen, **{k: v for k, v in STATE.wifi["info"].items() if v}})
+    if wanted is not None and status["ssid"] != wanted:
+        STATE.set_wifi(join="fallback")
+        raise OpError(f"The new network did not work, so the coordinator uses another saved one. {join_error(status)}")
+    STATE.set_wifi(join="connected")
+    return f"Connected. The coordinator answers at {host}"
+
+
+def op_wifi_mode(mode, confirm: bool) -> None:
+    if mode not in ("usb", "wifi"):
+        raise OpError("choose usb or wifi")
+    if not confirm:
+        raise OpError("confirm the change on the coordinator first")
+
+    def work(client, device):
+        link = STATE.wifi["link"]
+        if not link:
+            raise OpError("This firmware cannot switch between USB and Wi-Fi.")
+        if link["running"] == link["next"] == mode:
+            return "No change was needed"
+        client.set_link_mode(mode)
+        if mode == "wifi":
+            STATE.set_wifi(join="saved")
+            return lambda port: follow_join(port, None)
+        return confirm_usb
+
+    start_wifi_op("Switch connection", lambda: with_wifi_setup(work))
+
+
+def confirm_usb(port: str) -> str:
+    time.sleep(wifi.REBOOT_GRACE)
+    STATE.set_phase("Waiting for the coordinator on USB…", 0.0)
+    link = wifi.open_link(port)
+    try:
+        client = wifi.Improv(link)
+        client.max_networks = 2
+        if not poll_setup(client, wifi.BOOT_TIMEOUT, lambda c: (c.link_mode() or ("",))[0] == "usb"):
+            raise OpError("The coordinator did not come back on USB. Check it again.")
+        show_settings(client)
+    finally:
+        link.close()
+    return "The coordinator runs Zigbee over USB"
+
+
+def op_wifi_allow(host) -> None:
+    host = wifi.private_host(host)
+
+    def work(client, device):
+        before = STATE.wifi["allowed_host"]
+        if before is None:
+            raise OpError("This firmware cannot limit who may connect.")
+        status = client.join_status()
+        ip = wifi.address(status["ip"]) if status["state"] == "connected" else ""
+        reachable = bool(ip) and wifi.greets(ip)
+        STATE.set_wifi(allowed_host=client.set_allowed_host(host))
+        if ip:
+            show_joined(status)
+            STATE.set_wifi(join="connected")
+        begin = time.monotonic()
+        while reachable and not wifi.greets(ip):
+            if time.monotonic() - begin > wifi.REACH_TIMEOUT:
+                STATE.set_wifi(allowed_host=client.set_allowed_host(before))
+                raise OpError("With this address the coordinator refuses Home Assistant, so the previous setting "
+                              "was restored.")
+            time.sleep(wifi.RETRY_DELAY)
+        return "Saved" if reachable else "Saved. It could not be tested, because Wi-Fi is not in use"
+
+    start_wifi_op("Allowed host", lambda: with_wifi_setup(work))
+
+
+def op_wifi_remove(ssid) -> None:
+    name, _ = wifi.credentials(ssid, "")
+
+    def work(client, device):
+        if client.max_networks < 2:
+            raise OpError("This firmware stores one network. Save different details to replace it.")
+        link = STATE.wifi["link"]
+        if link and link["running"] == "wifi" and [n["ssid"] for n in STATE.wifi["saved"]] == [ssid]:
+            raise OpError("This is the last saved network, and Zigbee uses it. Switch to USB first.")
+        client.remove(name)
+        show_settings(client)
+        return "Network removed"
+
+    start_wifi_op("Remove network", lambda: with_wifi_setup(work))
+
+
+def op_wifi_status(address) -> None:
+    """Look for the coordinator. No USB, and ESP2ZigBee is left as it is."""
+    host = wifi.address(address) or wifi.DEFAULT_HOST
+
+    def work():
+        STATE.set_wifi(address=host)
+        try:
+            stack = stack_info(stack_slug())
+        except OpError:
+            stack = {"state": "unknown", "host": ""}
+        stopped = stack["state"] == "stopped"
+        info = find_coordinator(host, stopped)
+        if not info and stack["state"] == "started" and stack["host"] == host:
+            raise OpError(f"ESP2ZigBee is set to use {host}, and the coordinator accepts one client at a time. It has no "
+                          "status page, so look at the ESP2ZigBee log. To test it from here, stop ESP2ZigBee first.")
+        if not info:
+            STATE.set_wifi(join="unconfirmed")
+            raise OpError(f"No coordinator answered at {host}." + ("" if stopped else
+                          " Some firmware has no status page. Stop ESP2ZigBee and check again to test its Zigbee port."))
+        STATE.set_wifi(join="connected", info=info)
+        return f"The coordinator answers at {host}"
+
+    start_wifi_op("Connection check", work)
 
 
 def store_upload(name: str, data: bytes) -> dict:
@@ -536,6 +888,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, store_upload(name, self._body(MAX_IMAGE)))
                 return
             req = json.loads(self._body(64 * 1024) or b"{}")
+            if not isinstance(req, dict):
+                raise ValueError("expected an object")
             if url.path == "/api/identify":
                 op_identify()
             elif url.path == "/api/backup":
@@ -543,11 +897,24 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path == "/api/flash":
                 op_flash(str(req.get("target")), bool(req.get("backup_first", True)),
                          bool(req.get("confirm_full")))
+            elif url.path == "/api/wifi/check":
+                op_wifi_check()
+            elif url.path == "/api/wifi/join":
+                op_wifi_join(req.get("ssid"), req.get("password"), req.get("address", ""),
+                             req.get("confirm") is True)
+            elif url.path == "/api/wifi/mode":
+                op_wifi_mode(req.get("mode"), req.get("confirm") is True)
+            elif url.path == "/api/wifi/allow":
+                op_wifi_allow(req.get("host"))
+            elif url.path == "/api/wifi/remove":
+                op_wifi_remove(req.get("ssid"))
+            elif url.path == "/api/wifi/status":
+                op_wifi_status(req.get("address", ""))
             else:
                 self.send_error(404)
                 return
             self._json(202, {"ok": True})
-        except OpError as e:
+        except (OpError, wifi.WifiError) as e:
             self._json(409, {"ok": False, "error": str(e)})
         except ValueError as e:
             self._json(400, {"ok": False, "error": f"bad request: {e}"})

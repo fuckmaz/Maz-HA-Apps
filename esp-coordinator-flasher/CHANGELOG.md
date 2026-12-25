@@ -1,3 +1,9 @@
+## 0.2.0
+
+- Set up Wi-Fi on a coordinator that runs experimental Wi-Fi firmware, with join progress, connection status and the reason a join failed.
+- With the USB + Wi-Fi firmware: save up to five networks, switch between USB and Wi-Fi, and limit which address may connect.
+- Show which connection ESP2ZigBee uses. The USB device is now optional. Existing settings stay the same.
+
 ## 0.1.2
 
 - Use the ESP2ZigBee app name in settings, status messages and logs. The app ID stays the same.

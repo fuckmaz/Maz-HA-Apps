@@ -1,7 +1,19 @@
 configuration:
+  connection:
+    name: Connection
+    description: >-
+      Choose serial for USB or a TCP bridge. Choose wifi for a coordinator that
+      runs the Wi-Fi firmware and has already joined your network.
+  wifi_address:
+    name: Wi-Fi coordinator address
+    description: >-
+      Used when Connection is wifi. Enter its IP address or hostname. Set up
+      Wi-Fi first in ESP32 Coordinator Flasher.
   serial_port:
     name: Coordinator port
-    description: Enter the USB device path or a TCP bridge URL such as tcp://192.0.2.10:20108.
+    description: >-
+      Used when Connection is serial. Enter the USB device path or a TCP bridge
+      URL such as tcp://192.0.2.10:20108.
   data_path:
     name: ESP2ZigBee data directory
     description: Keep the default for new networks. Use the existing directory when migrating.

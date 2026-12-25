@@ -10,8 +10,20 @@ From the repository root with Docker running, build both apps and run the offlin
 docker build -t esp2zigbee-test zigbee2mqtt-esp32
 docker build -t flasher-test esp-coordinator-flasher
 docker run --rm --network none -v "$PWD:/src:ro" --entrypoint sh esp2zigbee-test /src/tests/mqtt.sh
+docker run --rm --network none -v "$PWD:/src:ro" --entrypoint sh esp2zigbee-test /src/tests/transport.sh
+docker run --rm --network none -v "$PWD:/src:ro" --entrypoint sh esp2zigbee-test /src/tests/startup.sh
 docker run --rm --network none -v "$PWD:/src:ro" flasher-test python /src/tests/flasher.py
+docker run --rm --network none -v "$PWD:/src:ro" flasher-test python /src/tests/flasher_wifi.py
 ```
+
+Two more checks run outside Docker and are not part of CI:
+
+```bash
+node tests/flasher_ui.mjs                              # needs Chrome
+python3 tests/firmware_sim.py <coordinator firmware>   # needs a C++20 compiler
+```
+
+The first drives the flasher page against a mock API. The second compiles the USB + Wi-Fi firmware's setup and network code from your checkout and runs the flasher against it.
 
 These tests do not need USB access or a running MQTT service. Use a separate test coordinator for hardware checks. Never start a second instance on a live coordinator.
 

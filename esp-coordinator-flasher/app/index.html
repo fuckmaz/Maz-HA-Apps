@@ -48,6 +48,15 @@
   td { padding: 6px 0; border-top: 1px solid var(--line); }
   td:last-child { text-align: right; }
   a { color: var(--accent); }
+  input[type=text], input[type=password] { font: inherit; width: 100%; padding: 7px 10px; border-radius: 8px;
+           border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
+  .field { display: block; margin: 0 0 10px; }
+  .field span { display: block; margin-bottom: 4px; }
+  .check { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 12px; }
+  h3 { font-size: 15px; margin: 18px 0 8px; }
+  .pill.connected { color: var(--ok); border-color: currentColor; }
+  .pill.failed, .pill.unsupported { color: var(--danger); border-color: currentColor; }
+  .pill.unconfirmed, .pill.fallback, .pill.unreachable { color: var(--warn); border-color: currentColor; }
   .result-ok { color: var(--ok); } .result-fail { color: var(--danger); }
 </style>
 </head>
@@ -64,6 +73,7 @@
     <dl class="kv">
       <dt>Serial port</dt><dd id="port">–</dd>
       <dt>ESP2ZigBee</dt><dd id="stack">–</dd>
+      <dt>ESP2ZigBee uses</dt><dd id="uses">–</dd>
       <dt>Chip</dt><dd id="chip">not read yet</dd>
     </dl>
     <div id="portError" class="warn" hidden></div>
@@ -84,6 +94,68 @@
     <label class="row" style="margin:10px 0"><input type="checkbox" id="backupFirst" checked> Back up the whole flash first</label>
     <label class="row danger" id="confirmRow" hidden style="margin:0 0 10px"><input type="checkbox" id="confirmFull"> I understand this erases the Zigbee network on the chip</label>
     <button id="flash" class="primary">Flash</button>
+  </section>
+
+  <section class="card" id="wifi">
+    <h2>Wi-Fi coordinator</h2>
+    <div class="muted" style="margin-bottom:12px">For an ESP32-C6 with experimental Wi-Fi firmware. Changes need the
+      coordinator's USB cable in this machine. Your password goes to the coordinator and is not stored in this app.</div>
+    <dl class="kv">
+      <dt>Setup over USB</dt><dd><span class="pill" id="wifiSetup"></span></dd>
+      <dt>Zigbee runs over</dt><dd id="wifiLink">–</dd>
+      <dt>Network</dt><dd><span class="pill" id="wifiJoin" role="status"></span></dd>
+      <dt>Details</dt><dd id="wifiInfo">–</dd>
+    </dl>
+    <div id="wifiError" class="danger" style="margin-top:8px" hidden></div>
+    <div id="wifiNext" class="muted" style="margin-top:8px" hidden></div>
+    <div class="row" style="margin-top:12px">
+      <button id="wifiCheck">Check coordinator</button>
+      <span class="muted">Pauses ESP2ZigBee and may restart the coordinator.</span>
+    </div>
+
+    <div id="wifiMode" hidden>
+      <h3>USB or Wi-Fi</h3>
+      <div class="row">
+        <button id="wifiModeButton"></button>
+        <span class="muted">Restarts the coordinator. Your Zigbee network is kept.</span>
+      </div>
+    </div>
+
+    <h3>Saved networks</h3>
+    <div class="muted" id="wifiStore"></div>
+    <table id="wifiSaved"></table>
+
+    <h3>Join a network</h3>
+    <form id="wifiForm" autocomplete="off">
+      <fieldset id="wifiFields" style="border:0;padding:0;margin:0">
+        <label class="field"><span>Network name (2.4 GHz)</span>
+          <input type="text" id="ssid" list="found" autocapitalize="none" spellcheck="false" required></label>
+        <datalist id="found"></datalist>
+        <label class="field"><span>Password</span>
+          <input type="password" id="psk" autocomplete="new-password" placeholder="Leave empty for an open network"></label>
+        <label class="check"><input type="checkbox" id="wifiConfirm"> <span id="wifiConfirmText"></span></label>
+        <button id="wifiJoinButton" class="primary">Save and connect</button>
+      </fieldset>
+    </form>
+
+    <form id="allowForm" autocomplete="off" hidden>
+      <h3>Who may connect</h3>
+      <div class="muted" id="allowNow" style="margin-bottom:8px"></div>
+      <label class="field"><span>Only this IP address</span>
+        <input type="text" id="allowHost" inputmode="decimal" placeholder="Leave empty for the whole subnet"></label>
+      <div class="row">
+        <button id="allowButton">Save</button>
+        <span class="muted">Enter this Home Assistant machine. An address that locks it out is undone.</span>
+      </div>
+    </form>
+
+    <h3>Find it on the network</h3>
+    <label class="field"><span>Coordinator IP address or hostname</span>
+      <input type="text" id="wifiAddress" placeholder="esp-zboss-coord.local" autocapitalize="none" spellcheck="false"></label>
+    <div class="row">
+      <button id="wifiStatus">Check connection</button>
+      <span class="muted">Needs no USB and does not stop ESP2ZigBee.</span>
+    </div>
   </section>
 
   <section class="card">
@@ -129,6 +201,80 @@ function renderTargets(targets) {
   }
 }
 
+const SETUP = { unknown: "Not checked", ready: "Ready", unsupported: "Not available" };
+const JOIN = { idle: "Not checked", joining: "Joining…", saved: "Saved, waiting for the coordinator",
+               connected: "Connected", fallback: "Using another saved network", unreachable: "Joined, not reachable",
+               unconfirmed: "Not confirmed", failed: "Could not join" };
+const LINK = { usb: "USB", wifi: "Wi-Fi" };
+
+function renderWifi(s, ready, busy) {
+  const w = s.wifi, st = s.stack || {}, many = w.max_networks > 1;
+  const pill = (id, state, text) => { $(id).className = `pill ${state}`; if ($(id).textContent !== text) $(id).textContent = text; };
+  pill("wifiSetup", w.setup, SETUP[w.setup] + (w.device ? ` · ${w.device.version}` : ""));
+  pill("wifiJoin", w.join, JOIN[w.join]);
+  const i = w.info;
+  $("wifiLink").textContent = w.link ? LINK[w.link.running] + (w.link.next !== w.link.running ? `, ${LINK[w.link.next]} after a restart` : "") : "–";
+  $("wifiInfo").textContent = i ? [i.network, w.address, i.rssi && `signal ${i.rssi}`,
+    i.network_lost ? "Zigbee network lost" : i.joined === null ? "Zigbee port answers" : `Zigbee network ${i.joined === "yes" ? `on channel ${i.channel}` : "not started"}`]
+    .filter(Boolean).join(" · ") : "–";
+  $("wifiError").hidden = !w.last_error;
+  $("wifiError").textContent = w.last_error || "";
+
+  let next = "";
+  const joined = ["connected", "fallback"].includes(w.join);
+  if (joined && st.host !== w.address)
+    next = `To use this coordinator, open Configuration in ESP2ZigBee. Set Connection to wifi and Wi-Fi coordinator address to ${w.address}. Then ${st.state === "stopped" ? "start" : "restart"} ESP2ZigBee.`;
+  else if (w.link && w.link.running === "usb" && st.host)
+    next = "Zigbee now runs over USB. If ESP2ZigBee uses this coordinator, open its Configuration, set Connection to serial and Coordinator port to its USB port. Then restart ESP2ZigBee.";
+  else if (st.host && w.setup === "ready" && !w.link)
+    next = "To go back to USB, the coordinator needs the USB firmware: this Wi-Fi firmware does not run Zigbee over USB.";
+  if (w.stack_left_stopped) next = "ESP2ZigBee was left stopped, because Zigbee no longer runs over USB. " + next;
+  $("wifiNext").hidden = !next;
+  $("wifiNext").textContent = next;
+
+  $("wifiStore").textContent = !w.max_networks ? "Check the coordinator to see how many networks it can store."
+    : many ? `${(w.saved || []).length} of ${w.max_networks} used. The coordinator tries them in this order.`
+    : "This firmware stores one network. Saving another one replaces it.";
+  const t = $("wifiSaved"), key = JSON.stringify([w.saved, ready]);
+  if (t.dataset.key !== key) {
+    t.dataset.key = key;
+    t.replaceChildren(...(w.saved || []).map((n) => {
+      const tr = document.createElement("tr"), b = document.createElement("button");
+      for (const text of [n.ssid, n.active ? "In use" : ""]) tr.insertCell().textContent = text;
+      b.textContent = "Remove"; b.disabled = !ready;
+      b.onclick = () => confirm(`Remove ${n.ssid} from the coordinator?${n.active ? " It is in use, so Zigbee may be interrupted." : ""}`) && act("api/wifi/remove", { ssid: n.ssid });
+      tr.insertCell().appendChild(b);
+      return tr;
+    }));
+  }
+  const found = JSON.stringify(w.found);
+  if ($("found").dataset.key !== found) {
+    $("found").dataset.key = found;
+    $("found").replaceChildren(...w.found.map((n) => Object.assign(document.createElement("option"), { value: n.ssid })));
+  }
+
+  $("wifiConfirmText").textContent = many
+    ? w.link && w.link.running === "wifi" ? "Add this network and connect to it now. If it does not work, the coordinator goes back to a saved one."
+      : "Add this network and move Zigbee from USB to Wi-Fi. If no saved network works, the coordinator goes back to USB by itself."
+    : "Replace the saved network. If one is saved, the new details are not tested first: a wrong password takes the coordinator offline until you correct it here over USB.";
+  $("wifiMode").hidden = !w.link;
+  if (w.link) {
+    const to = w.link.running === "usb" ? "wifi" : "usb";
+    $("wifiModeButton").textContent = `Switch to ${LINK[to]}`;
+    $("wifiModeButton").dataset.mode = to;
+    $("wifiModeButton").disabled = !ready || (to === "wifi" && !(w.saved || []).length);
+  }
+  $("allowForm").hidden = w.allowed_host === null;
+  $("allowNow").textContent = w.allowed_host ? `Only ${w.allowed_host} may use the Zigbee port.` : "Every machine in the same subnet may use the Zigbee port. It has no password.";
+  $("allowButton").disabled = !ready;
+  $("wifiCheck").disabled = !ready;
+  $("wifiFields").disabled = !ready || w.setup !== "ready";
+  $("wifiJoinButton").disabled = !$("wifiConfirm").checked;
+  $("wifiStatus").disabled = busy;
+  if (!$("wifiAddress").dataset.touched && document.activeElement !== $("wifiAddress"))
+    $("wifiAddress").value = w.address || st.host || "";
+}
+
 function render() {
   const s = status;
   if (!s) return;
@@ -143,6 +289,9 @@ function render() {
   $("stack").innerHTML = "";
   if (st.error) { $("stack").innerHTML = `<span class="pill error"></span>`; $("stack").firstChild.textContent = st.error; }
   else { const p = document.createElement("span"); p.className = `pill ${st.state}`; p.textContent = `${st.slug} · ${st.state}`; $("stack").appendChild(p); }
+
+  $("uses").textContent = st.error ? "–" : st.connection === "wifi" ? `Wi-Fi · ${st.wifi_address || "no address set"}`
+    : `${(st.serial_port || "").startsWith("tcp://") ? "TCP" : "USB"} · ${st.serial_port || "not set"}`;
 
   const c = s.chip || {};
   $("chip").textContent = [c.chip, c.mac && `MAC ${c.mac}`, c.flash_size && `flash ${c.flash_size}`].filter(Boolean).join(" · ") || "not read yet";
@@ -163,6 +312,7 @@ function render() {
   $("backup").disabled = !ready;
   $("flash").disabled = !ready || !u || (full && !$("confirmFull").checked);
   $("file").disabled = busy;
+  renderWifi(s, ready, busy);
 
   $("phase").textContent = busy ? `${s.holder}: ${s.phase}` : "Idle";
   $("progress").hidden = s.progress === null || s.progress === undefined;
@@ -211,6 +361,27 @@ async function act(path, body) {
   status = await api("api/status").catch(() => status); render();
 }
 
+$("wifiCheck").onclick = () => act("api/wifi/check");
+$("wifiModeButton").onclick = () => {
+  const mode = $("wifiModeButton").dataset.mode;
+  const text = mode === "wifi" ? "Move Zigbee to Wi-Fi?\n\nIf no saved network works, the coordinator goes back to USB by itself."
+    : "Move Zigbee back to USB?\n\nThe saved networks are kept.";
+  if (confirm(text)) act("api/wifi/mode", { mode, confirm: true });
+};
+$("allowForm").onsubmit = (e) => {
+  e.preventDefault();
+  act("api/wifi/allow", { host: $("allowHost").value });
+};
+$("wifiConfirm").onchange = render;
+$("wifiAddress").oninput = () => { $("wifiAddress").dataset.touched = "1"; };
+$("wifiStatus").onclick = () => act("api/wifi/status", { address: $("wifiAddress").value });
+$("wifiForm").onsubmit = (e) => {
+  e.preventDefault();
+  const body = { ssid: $("ssid").value, password: $("psk").value, address: $("wifiAddress").value, confirm: $("wifiConfirm").checked };
+  $("psk").value = "";  // never keep it in the page, whatever the outcome
+  $("wifiConfirm").checked = false;
+  act("api/wifi/join", body);
+};
 $("identify").onclick = () => act("api/identify");
 $("backup").onclick = () => act("api/backup");
 $("confirmFull").onchange = render;
