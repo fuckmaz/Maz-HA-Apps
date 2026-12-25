@@ -1,9 +1,10 @@
 // Drive the flasher page in headless Chrome against a mock API.
 // No Home Assistant, no coordinator. Usage: node tests/flasher_ui.mjs
 // Set CHROME if Chrome is not in a usual place. All data is synthetic.
+// SCREENSHOTS=<folder> saves the page on desktop and phone, light and dark.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -186,7 +187,72 @@ const tests = {
       { captureBeyondViewport: true, clip: { x: 0, y: 0, width: 360, height: await run("document.documentElement.scrollHeight"), scale: 1 } })).data, "base64"));
     assert.ok(width <= 360, `page is ${width} px wide`);
   },
+  async "a full flash looks different and needs both confirmations"() {
+    await show(flashing());
+    assert.deepEqual([await shown("confirmRow"), await enabled("flash"), await run(`$("flash").className`)], [false, true, "primary"]);
+    const color = `getComputedStyle($("flash")).backgroundColor`, plain = await run(color);
+    await run(`document.querySelector("[name=target][value=full]").click()`);
+    assert.deepEqual([await shown("confirmRow"), await enabled("flash"), await run(`$("flash").className`)], [true, false, "destructive"]);
+    assert.notEqual(await run(color), plain);
+    assert.match(await text("confirmRow"), /erases the Zigbee network/);
+    await click("confirmFull");
+    assert.match(await click("flash", false), /^Flash mock-app\.bin at 0x0 \(Full flash\)/);
+    assert.deepEqual(posts, []);
+    await click("flash");
+    assert.deepEqual(posts, [["/api/flash", '{"target":"full","backup_first":true,"confirm_full":true}']]);
+    await click("confirmFull");
+    assert.equal(await enabled("flash"), false);
+    await run(`document.querySelector("[name=target][value=app]").click()`);
+  },
+  async "keyboard focus is visible"() {
+    await show(flashing());
+    await run(`document.activeElement.blur()`);
+    const seen = new Set();
+    for (let i = 0; i < 40; i++) {
+      for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+      const [name, ring] = await run(`(() => { const e = document.activeElement, box = e.closest(".choice") || e, c = getComputedStyle(box);
+        return [e.id || e.value || e.textContent, e === document.body || (c.outlineStyle === "solid" && parseFloat(c.outlineWidth) >= 2)]; })()`);
+      assert.ok(ring, `no focus ring on ${name}`);
+      seen.add(name);
+    }
+    for (const i of ["identify", "wifiCheck", "ssid", "psk", "file", "app", "backupFirst", "flash", "log"]) assert.ok(seen.has(i), `${i} was not reached`);
+  },
 };
+
+// The real titles, offsets and warnings, read from the server's source.
+const source = readFileSync(new URL("../esp-coordinator-flasher/app/server.py", import.meta.url), "utf8");
+const targets = Object.fromEntries([...source.match(/^TARGETS = \{([^]*?)^\}/m)[1].matchAll(
+  /"(\w+)": \{\s*"offset": "(\w+)",\s*"title": "([^"]+)",\s*"blurb": ([^]*?),\n    \}/g)]
+  .map(([, key, offset, title, blurb]) => [key, { offset, title, blurb: [...blurb.matchAll(/"([^"]*)"/g)].map((m) => m[1]).join("") }]));
+assert.deepEqual(Object.keys(targets), ["app", "full"]);
+const flashing = (top = {}) => status(combined("wifi", { join: "connected", address: IP, info, saved: [net("Mock A", true), net("Mock B")] }),
+  { connection: "wifi", wifi_address: IP, host: IP }, { targets, chip: { chip: "ESP32-C6", mac: "02:00:00:00:00:01", flash_size: "4MB" },
+    upload: { name: "mock-app.bin", size: 1500000, looks_factory: false }, ...top });
+
+async function screenshots(folder) {
+  mkdirSync(folder, { recursive: true });
+  const log = ["-- Stopping ESP2ZigBee…", "esptool v5.7.0", "Writing at 0x00020000…", "Hash of data verified.", "-- Starting ESP2ZigBee…"];
+  const backups = [{ name: "mock-backup-20260101-120000.bin", size: 4194304, time: "2026-01-01T12:00:00" }];
+  const shot = async (name, width) => {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 2, mobile: false });
+    const height = await run("document.documentElement.scrollHeight");
+    assert.ok(await run("document.documentElement.scrollWidth") <= width, `${name} overflows`);
+    writeFileSync(join(folder, `${name}.png`), Buffer.from((await send("Page.captureScreenshot",
+      { captureBeyondViewport: true, clip: { x: 0, y: 0, width, height, scale: 1 } })).data, "base64"));
+  };
+  await run(`document.activeElement.blur(); $("ssid").value = $("allowHost").value = "";
+    api = ((real) => async (path, opts) => path === "api/backups" ? ${JSON.stringify(backups)} : real(path, opts))(api); loadBackups()`);
+  for (const scheme of ["light", "dark"]) {
+    await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
+    await show(flashing({ log, result: { ok: true, message: "Flashed mock-app.bin at 0x20000." } }));
+    await shot(`desktop-${scheme}`, 1200);
+    await shot(`mobile-${scheme}`, 390);
+    await run(`document.querySelector("[name=target][value=full]").click()`);
+    await show(flashing());
+    await shot(`full-flash-${scheme}`, 1200);
+    await run(`document.querySelector("[name=target][value=app]").click()`);
+  }
+}
 
 let failed = 0;
 try {
@@ -203,6 +269,7 @@ try {
     try { await test(); console.log(`ok   ${name}`); }
     catch (e) { failed++; console.log(`FAIL ${name}\n${e.message}`); }
   }
+  if (process.env.SCREENSHOTS) await screenshots(process.env.SCREENSHOTS);
   if (problems.length) { failed++; console.log(`FAIL page errors\n${problems.join("\n")}`); }
 } finally {
   const gone = new Promise((r) => browser.once("exit", r));

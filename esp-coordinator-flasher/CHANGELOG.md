@@ -1,3 +1,9 @@
+## 0.2.1
+
+- Cleaner page: coordinator status at the top, then Wi-Fi setup next to firmware, progress and backups. One column on a phone.
+- Colors closer to Home Assistant in light and dark, a visible keyboard focus and larger touch targets.
+- A full flash is marked in red as soon as you select it. What the app does and the confirmations it asks for stay the same.
+
 ## 0.2.0
 
 - Set up Wi-Fi on a coordinator that runs experimental Wi-Fi firmware, with join progress, connection status and the reason a join failed.

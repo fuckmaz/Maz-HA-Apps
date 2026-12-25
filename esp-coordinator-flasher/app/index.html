@@ -4,116 +4,183 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="author" content="maz">
+<meta name="color-scheme" content="light dark">
 <title>Coordinator Flasher · maz</title>
 <style>
+  /* Close to Home Assistant's default themes. Text and button colors keep at least 4.5:1 contrast. */
   :root {
-    --bg: #f5f5f7; --card: #fff; --fg: #1d1d1f; --muted: #6e6e73; --line: #e2e2e6;
-    --accent: #0a84ff; --danger: #d70015; --warn: #b25000; --ok: #1f8a3b;
+    color-scheme: light dark;
+    --bg: #f4f5f7; --card: #fff; --inset: #f7f8f9; --fg: #1c1f22; --muted: #5c6369; --line: #dfe2e6; --edge: #858c94;
+    --accent: #0277a8; --accent-fill: #0277a8; --accent-tint: #0277a812;
+    --danger: #b3261e; --danger-fill: #b3261e; --danger-tint: #b3261e0f;
+    --warn: #8a4b00; --warn-tint: #ff98001a; --ok: #1b7a34; --ok-tint: #1b7a3412;
     --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #111113; --card: #1c1c1f; --fg: #f2f2f4; --muted: #98989f; --line: #2e2e33;
-            --accent: #409cff; --danger: #ff453a; --warn: #ff9f0a; --ok: #30d158; }
+    :root {
+      --bg: #111111; --card: #1c1c1c; --inset: #151515; --fg: #e6e6e6; --muted: #a3a3a3; --line: #333; --edge: #7a7a7a;
+      --accent: #4fc3f7; --accent-fill: #0277a8; --accent-tint: #4fc3f714;
+      --danger: #ff8a80; --danger-fill: #c62828; --danger-tint: #ff8a8014;
+      --warn: #ffb74d; --warn-tint: #ffb74d14; --ok: #66d17a; --ok-tint: #66d17a14;
+    }
   }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
   body { margin: 0; background: var(--bg); color: var(--fg);
-         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 48px; display: grid; gap: 16px; }
-  h1 { font-size: 22px; margin: 0 0 4px; }
-  h2 { font-size: 15px; margin: 0 0 10px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
-  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  .kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; }
-  .kv dt { color: var(--muted); }
-  .kv dd { margin: 0; font-family: var(--mono); font-size: 13px; word-break: break-all; }
+         font: 14px/1.5 Roboto, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1120px; margin: 0 auto; padding: 20px 16px 40px; display: grid; gap: 16px; }
+  .col { display: grid; gap: 16px; align-content: start; min-width: 0; }
+  @media (min-width: 860px) {
+    main { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding: 24px 24px 48px; }
+    header, .status { grid-column: 1 / -1; }
+  }
+
+  header { display: flex; gap: 12px; align-items: center; }
+  header svg { flex: none; width: 40px; height: 40px; padding: 8px; border-radius: 10px;
+               color: var(--accent); background: var(--accent-tint); }
+  h1 { font-size: 20px; line-height: 1.25; font-weight: 600; margin: 0; }
+  h2 { font-size: 16px; line-height: 1.3; font-weight: 600; margin: 0 0 12px; }
+  h3 { font-size: 14px; font-weight: 600; margin: 0 0 8px; }
+  .card { min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  .group { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+  .row { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; }
+  .row > .muted { flex: 1 1 200px; }
+  .gap { margin-top: 12px; }
+
   .muted { color: var(--muted); font-size: 13px; }
   .warn { color: var(--warn); font-size: 13px; }
   .danger { color: var(--danger); }
-  button { font: inherit; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line);
-           background: var(--card); color: var(--fg); cursor: pointer; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  button.destructive { background: var(--danger); border-color: var(--danger); color: #fff; }
-  button:disabled { opacity: .45; cursor: default; }
-  label.choice { display: block; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 8px; cursor: pointer; }
-  label.choice input { margin-right: 8px; }
-  label.choice .muted { display: block; margin: 4px 0 0 24px; }
-  progress { width: 100%; height: 8px; }
-  pre { margin: 0; max-height: 260px; overflow: auto; font: 12px/1.5 var(--mono);
-        background: var(--bg); border-radius: 8px; padding: 10px; white-space: pre-wrap; }
-  .pill { font-size: 12px; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line); font-family: var(--mono); }
-  .pill.started { color: var(--ok); border-color: currentColor; }
-  .pill.stopped, .pill.error { color: var(--warn); border-color: currentColor; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  td { padding: 6px 0; border-top: 1px solid var(--line); }
-  td:last-child { text-align: right; }
-  a { color: var(--accent); }
-  input[type=text], input[type=password] { font: inherit; width: 100%; padding: 7px 10px; border-radius: 8px;
-           border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
-  .field { display: block; margin: 0 0 10px; }
-  .field span { display: block; margin-bottom: 4px; }
-  .check { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 12px; }
-  h3 { font-size: 15px; margin: 18px 0 8px; }
-  .pill.connected { color: var(--ok); border-color: currentColor; }
-  .pill.failed, .pill.unsupported { color: var(--danger); border-color: currentColor; }
-  .pill.unconfirmed, .pill.fallback, .pill.unreachable { color: var(--warn); border-color: currentColor; }
+  .note { margin-top: 12px; padding: 8px 12px; border-radius: 8px; border-left: 3px solid var(--edge);
+          background: var(--inset); font-size: 13px; overflow-wrap: anywhere; }
+  .note.warn { border-color: var(--warn); background: var(--warn-tint); }
+  .note.danger { border-color: var(--danger); background: var(--danger-tint); }
+  .note.next { border-color: var(--accent); background: var(--accent-tint); }
+
+  dl { margin: 0; }
+  dt { color: var(--muted); font-size: 13px; }
+  dd { margin: 0; font: 13px/1.5 var(--mono); overflow-wrap: anywhere; }
+  .kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
+  .tiles > div { min-width: 0; padding: 10px 12px; border-radius: 8px; background: var(--inset); border: 1px solid var(--line); }
+  .tiles dd { margin-top: 2px; }
+
+  .pill { display: inline-block; max-width: 100%; font: 12px/1.5 var(--mono); padding: 1px 8px; border-radius: 10px;
+          border: 1px solid var(--line); overflow-wrap: anywhere; }
+  .pill:empty { display: none; }
+  .pill.started, .pill.connected, .pill.ready { color: var(--ok); border-color: currentColor; background: var(--ok-tint); }
+  .pill.joining { color: var(--accent); border-color: currentColor; background: var(--accent-tint); }
+  .pill.stopped, .pill.error, .pill.unconfirmed, .pill.fallback, .pill.unreachable {
+          color: var(--warn); border-color: currentColor; background: var(--warn-tint); }
+  .pill.failed, .pill.unsupported { color: var(--danger); border-color: currentColor; background: var(--danger-tint); }
+
+  button, ::file-selector-button { font: inherit; font-weight: 500; min-height: 36px; padding: 6px 14px; border-radius: 8px;
+           border: 1px solid var(--edge); background: var(--card); color: var(--fg); cursor: pointer; }
+  ::file-selector-button { margin-right: 12px; }
+  button:hover:enabled, input:enabled::file-selector-button:hover { background: var(--accent-tint); border-color: var(--accent); }
+  button.primary { background: var(--accent-fill); border-color: var(--accent-fill); color: #fff; }
+  button.destructive { background: var(--danger-fill); border-color: var(--danger-fill); color: #fff; }
+  button.primary:hover:enabled { background: var(--accent-fill); filter: brightness(1.1); }
+  button.destructive:hover:enabled { background: var(--danger-fill); border-color: var(--danger-fill); filter: brightness(1.1); }
+  button:disabled, input:disabled { opacity: .5; cursor: default; }
+  input:disabled::file-selector-button { cursor: default; }
+  input[type=checkbox], input[type=radio] { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--accent-fill); }
+  input[type=file] { max-width: 100%; font: inherit; font-size: 13px; color: var(--muted); }
+  input[type=text], input[type=password] { font: inherit; width: 100%; min-height: 36px; padding: 6px 10px; border-radius: 8px;
+           border: 1px solid var(--edge); background: var(--inset); color: var(--fg); }
+  ::placeholder { color: var(--muted); opacity: 1; }
+  fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+  .field { display: block; margin: 0 0 12px; }
+  .field.gap { margin-top: 12px; }
+  .field span { display: block; margin-bottom: 4px; font-size: 13px; }
+  .check { display: flex; gap: 8px; align-items: flex-start; margin: 12px 0; cursor: pointer; }
+
+  .choice { display: grid; grid-template-columns: auto auto 1fr; gap: 4px 8px; align-items: start; justify-items: start;
+            padding: 10px 12px; margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+  .choice .muted { grid-column: 2 / -1; }
+  .choice:has(:checked) { border-color: var(--accent); background: var(--accent-tint); }
+  /* The full flash erases the network. It never looks like the ordinary choice. */
+  .choice:has([value=full]) strong { color: var(--danger); }
+  .choice:has([value=full]:checked) { border-color: var(--danger); background: var(--danger-tint); }
+  .choice [value=full], #confirmFull { accent-color: var(--danger-fill); }
+  #confirmRow { padding: 10px 12px; border: 1px solid var(--danger); border-radius: 8px; background: var(--danger-tint); font-weight: 500; }
+
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .choice:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .choice :focus-visible { outline: none; }
+
+  progress { display: block; width: 100%; height: 8px; margin-top: 8px; accent-color: var(--accent-fill); }
+  #phase { font-size: 14px; }
+  #result { margin: 8px 0; overflow-wrap: anywhere; }
   .result-ok { color: var(--ok); } .result-fail { color: var(--danger); }
+  pre { margin: 0; max-height: 260px; overflow: auto; font: 12px/1.5 var(--mono); background: var(--inset);
+        border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  pre:empty::before { content: "No log yet."; color: var(--muted); }
+  code { font: 12px var(--mono); overflow-wrap: anywhere; }
+  table { width: 100%; margin-top: 8px; border-collapse: collapse; font-size: 13px; }
+  table:empty { display: none; }
+  td { padding: 6px 8px 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+  td:last-child { padding-right: 0; text-align: right; overflow-wrap: normal; }
+  td:only-child { text-align: left; }
+  #wifiSaved td:nth-child(2) { color: var(--ok); white-space: nowrap; }
+  a { color: var(--accent); }
+
+  @media (max-width: 480px) {
+    .card { padding: 14px 12px; }
+    .tiles > div { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 8px; padding: 8px 10px; }
+    .tiles dd { margin: 0; }
+  }
+  @media (pointer: coarse) {
+    button, ::file-selector-button, input[type=text], input[type=password] { min-height: 44px; }
+    input[type=text], input[type=password] { font-size: 16px; }  /* smaller text makes iOS zoom in */
+    input[type=checkbox], input[type=radio] { width: 20px; height: 20px; margin-top: 0; }
+  }
 </style>
 </head>
 <body>
 <main>
-  <div>
-    <h1>Coordinator Flasher</h1>
-    <small class="muted">ESP2ZigBee by maz</small>
-    <div class="muted">The flasher pauses ESP2ZigBee while it uses the serial port.</div>
-  </div>
+  <header>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M10 10h4v4h-4zM9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>
+    <div>
+      <h1>Coordinator Flasher</h1>
+      <div class="muted">ESP2ZigBee by maz</div>
+    </div>
+  </header>
 
-  <section class="card">
+  <section class="card status" aria-label="Coordinator">
     <h2>Coordinator</h2>
-    <dl class="kv">
-      <dt>Serial port</dt><dd id="port">–</dd>
-      <dt>ESP2ZigBee</dt><dd id="stack">–</dd>
-      <dt>ESP2ZigBee uses</dt><dd id="uses">–</dd>
-      <dt>Chip</dt><dd id="chip">not read yet</dd>
+    <dl class="tiles">
+      <div><dt>Serial port</dt><dd id="port">–</dd></div>
+      <div><dt>ESP2ZigBee</dt><dd id="stack">–</dd></div>
+      <div><dt>ESP2ZigBee uses</dt><dd id="uses">–</dd></div>
+      <div><dt>Chip</dt><dd id="chip">not read yet</dd></div>
     </dl>
-    <div id="portError" class="warn" hidden></div>
-    <div class="row" style="margin-top:12px">
+    <div id="portError" class="note warn" hidden></div>
+    <div class="row gap">
       <button id="identify">Identify chip</button>
       <button id="backup">Back up flash</button>
+      <span class="muted">The flasher pauses ESP2ZigBee while it uses the serial port.</span>
     </div>
   </section>
 
-  <section class="card">
-    <h2>Flash firmware</h2>
-    <div class="row" style="margin-bottom:12px">
-      <input type="file" id="file" accept=".bin">
-      <span id="upload" class="muted"></span>
-    </div>
-    <div id="targets"></div>
-    <div id="mismatch" class="warn" hidden></div>
-    <label class="row" style="margin:10px 0"><input type="checkbox" id="backupFirst" checked> Back up the whole flash first</label>
-    <label class="row danger" id="confirmRow" hidden style="margin:0 0 10px"><input type="checkbox" id="confirmFull"> I understand this erases the Zigbee network on the chip</label>
-    <button id="flash" class="primary">Flash</button>
-  </section>
-
-  <section class="card" id="wifi">
+  <div class="col">
+  <section class="card" id="wifi" aria-label="Wi-Fi coordinator">
     <h2>Wi-Fi coordinator</h2>
-    <div class="muted" style="margin-bottom:12px">For an ESP32-C6 with experimental Wi-Fi firmware. Changes need the
+    <div class="muted">For an ESP32-C6 with experimental Wi-Fi firmware. Changes need the
       coordinator's USB cable in this machine. Your password goes to the coordinator and is not stored in this app.</div>
-    <dl class="kv">
+    <dl class="kv gap">
       <dt>Setup over USB</dt><dd><span class="pill" id="wifiSetup"></span></dd>
       <dt>Zigbee runs over</dt><dd id="wifiLink">–</dd>
       <dt>Network</dt><dd><span class="pill" id="wifiJoin" role="status"></span></dd>
       <dt>Details</dt><dd id="wifiInfo">–</dd>
     </dl>
-    <div id="wifiError" class="danger" style="margin-top:8px" hidden></div>
-    <div id="wifiNext" class="muted" style="margin-top:8px" hidden></div>
-    <div class="row" style="margin-top:12px">
+    <div id="wifiError" class="note danger" hidden></div>
+    <div id="wifiNext" class="note next" hidden></div>
+    <div class="row gap">
       <button id="wifiCheck">Check coordinator</button>
       <span class="muted">Pauses ESP2ZigBee and may restart the coordinator.</span>
     </div>
 
-    <div id="wifiMode" hidden>
+    <div id="wifiMode" class="group" hidden>
       <h3>USB or Wi-Fi</h3>
       <div class="row">
         <button id="wifiModeButton"></button>
@@ -121,13 +188,15 @@
       </div>
     </div>
 
-    <h3>Saved networks</h3>
-    <div class="muted" id="wifiStore"></div>
-    <table id="wifiSaved"></table>
+    <div class="group">
+      <h3>Saved networks</h3>
+      <div class="muted" id="wifiStore"></div>
+      <table id="wifiSaved"></table>
+    </div>
 
-    <h3>Join a network</h3>
-    <form id="wifiForm" autocomplete="off">
-      <fieldset id="wifiFields" style="border:0;padding:0;margin:0">
+    <form id="wifiForm" class="group" autocomplete="off">
+      <h3>Join a network</h3>
+      <fieldset id="wifiFields">
         <label class="field"><span>Network name (2.4 GHz)</span>
           <input type="text" id="ssid" list="found" autocapitalize="none" spellcheck="false" required></label>
         <datalist id="found"></datalist>
@@ -138,10 +207,10 @@
       </fieldset>
     </form>
 
-    <form id="allowForm" autocomplete="off" hidden>
+    <form id="allowForm" class="group" autocomplete="off" hidden>
       <h3>Who may connect</h3>
-      <div class="muted" id="allowNow" style="margin-bottom:8px"></div>
-      <label class="field"><span>Only this IP address</span>
+      <div class="muted" id="allowNow"></div>
+      <label class="field gap"><span>Only this IP address</span>
         <input type="text" id="allowHost" inputmode="decimal" placeholder="Leave empty for the whole subnet"></label>
       <div class="row">
         <button id="allowButton">Save</button>
@@ -149,28 +218,46 @@
       </div>
     </form>
 
-    <h3>Find it on the network</h3>
-    <label class="field"><span>Coordinator IP address or hostname</span>
-      <input type="text" id="wifiAddress" placeholder="esp-zboss-coord.local" autocapitalize="none" spellcheck="false"></label>
-    <div class="row">
-      <button id="wifiStatus">Check connection</button>
-      <span class="muted">Needs no USB and does not stop ESP2ZigBee.</span>
+    <div class="group">
+      <h3>Find it on the network</h3>
+      <label class="field"><span>Coordinator IP address or hostname</span>
+        <input type="text" id="wifiAddress" placeholder="esp-zboss-coord.local" autocapitalize="none" spellcheck="false"></label>
+      <div class="row">
+        <button id="wifiStatus">Check connection</button>
+        <span class="muted">Needs no USB and does not stop ESP2ZigBee.</span>
+      </div>
     </div>
   </section>
+  </div>
 
-  <section class="card">
+  <div class="col">
+  <section class="card" aria-label="Flash firmware">
+    <h2>Flash firmware</h2>
+    <div class="row">
+      <input type="file" id="file" accept=".bin" aria-label="Firmware image">
+      <span id="upload" class="muted"></span>
+    </div>
+    <div id="targets" role="radiogroup" aria-label="What to write"></div>
+    <div id="mismatch" class="note warn" hidden></div>
+    <label class="check"><input type="checkbox" id="backupFirst" checked> <span>Back up the whole flash first</span></label>
+    <label class="check danger" id="confirmRow" hidden><input type="checkbox" id="confirmFull"> <span>I understand this erases the Zigbee network on the chip</span></label>
+    <button id="flash" class="primary">Flash</button>
+  </section>
+
+  <section class="card" aria-label="Progress">
     <h2>Progress</h2>
     <div id="phase" class="muted">Idle</div>
-    <progress id="progress" max="1" value="0" hidden></progress>
-    <div id="result" style="margin:8px 0"></div>
-    <pre id="log"></pre>
+    <progress id="progress" max="1" value="0" aria-label="Operation progress" hidden></progress>
+    <div id="result"></div>
+    <pre id="log" tabindex="0" role="region" aria-label="Log"></pre>
   </section>
 
-  <section class="card">
+  <section class="card" aria-label="Backups">
     <h2>Backups</h2>
-    <div class="muted" style="margin-bottom:6px">Full flash images. Stored in the backup folder (default <code>/share/esp-coordinator</code>).</div>
+    <div class="muted">Full flash images. Stored in the backup folder (default <code>/share/esp-coordinator</code>).</div>
     <table id="backups"></table>
   </section>
+  </div>
 </main>
 
 <script>
